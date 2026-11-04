@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: dim_city
+    description: "Dimensión de ciudades."
+    columns:
+      - name: city_key
+        data_tests: [unique, not_null]
+      - name: city_name
+        data_tests: [unique, not_null]
+
+  - name: fct_weather_hourly
+    description: "Hechos: una fila por ciudad y hora."
+    columns:
+      - name: weather_hourly_id
+        data_tests: [unique, not_null]
+      - name: city_key
+        data_tests:
+          - not_null
+          - relationships:
+              to: ref('dim_city')
+              field: city_key
+      - name: data_source
+        data_tests:
+          - accepted_values:
+              values: ["open-meteo", "mock"]
+
+  - name: agg_weather_daily
+    description: "Agregado diario por ciudad: temperatura, humedad, lluvia y viento."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [city_key, observed_date]
+    columns:
+      - name: temp_avg_c
+        data_tests: [not_null]
+      - name: observations_count
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 1
+              max_value: 24

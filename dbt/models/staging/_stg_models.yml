@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: stg_weather_hourly
+    description: "Observaciones horarias limpias, tipadas y deduplicadas (1 fila por ciudad y hora)."
+    data_tests:
+      # Test de frescura: debe existir al menos una observación de los últimos 2 días
+      - dbt_utils.recency:
+          datepart: day
+          field: observed_at
+          interval: 2
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [city_name, observed_at]
+    columns:
+      - name: weather_hourly_id
+        description: "Clave sustituta (city + observed_at)."
+        data_tests: [unique, not_null]
+      - name: city_name
+        data_tests:
+          - not_null
+          # Mantener sincronizado con CITIES en scripts/extract_load.py
+          - accepted_values:
+              values: ["Madrid", "Barcelona", "London", "New York", "Tokyo"]
+      - name: observed_at
+        data_tests: [not_null]
+      - name: temperature_c
+        data_tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              min_value: -90
+              max_value: 60
+      - name: humidity_pct
+        data_tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 100
+      - name: data_source
+        data_tests:
+          - not_null
+          - accepted_values:
+              values: ["open-meteo", "mock"]

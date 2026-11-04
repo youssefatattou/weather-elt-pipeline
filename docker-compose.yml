@@ -1,0 +1,180 @@
+name: weather-elt
+
+# ---------------------------------------------------------------
+# Bloque común de Airflow (se reutiliza con anclas YAML)
+# ---------------------------------------------------------------
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: docker/airflow/Dockerfile
+  image: weather-elt/airflow:2.9.3-dbt1.8
+  user: "${AIRFLOW_UID:-50000}:0"
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres_airflow:5432/${AIRFLOW_DB_NAME}
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_WEBSERVER_SECRET_KEY}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    PYTHONPATH: /opt/airflow/scripts
+    # --- dbt ---
+    DBT_BIN: /home/airflow/dbt_venv/bin/dbt
+    DBT_PROFILES_DIR: /opt/airflow/dbt
+    DBT_LOG_PATH: /opt/airflow/logs/dbt
+    DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    # --- Conexión al DWH (usada por scripts Python y por dbt) ---
+    DWH_HOST: postgres_dwh
+    DWH_PORT: "5432"
+    DWH_DB: ${DWH_DB}
+    DWH_USER: ${DWH_USER}
+    DWH_PASSWORD: ${DWH_PASSWORD}
+    # --- Parámetros del pipeline ---
+    USE_MOCK_ON_FAILURE: ${USE_MOCK_ON_FAILURE:-false}
+    WEATHER_PAST_DAYS: ${WEATHER_PAST_DAYS:-2}
+    VALIDATION_MAX_AGE_HOURS: ${VALIDATION_MAX_AGE_HOURS:-30}
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/scripts
+    - ./dbt:/opt/airflow/dbt
+    - ./tests:/opt/airflow/tests
+    - ./logs:/opt/airflow/logs
+  depends_on: &airflow-common-depends-on
+    postgres_airflow:
+      condition: service_healthy
+    postgres_dwh:
+      condition: service_healthy
+
+services:
+  # -------------------------------------------------------------
+  # Bases de datos
+  # -------------------------------------------------------------
+  postgres_airflow:
+    image: postgres:16.3
+    environment:
+      POSTGRES_DB: ${AIRFLOW_DB_NAME}
+      POSTGRES_USER: ${AIRFLOW_DB_USER}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    volumes:
+      - pg_airflow_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres_dwh:
+    image: postgres:16.3
+    environment:
+      POSTGRES_DB: ${DWH_DB}
+      POSTGRES_USER: ${DWH_USER}
+      POSTGRES_PASSWORD: ${DWH_PASSWORD}
+      BI_READONLY_USER: ${BI_READONLY_USER}
+      BI_READONLY_PASSWORD: ${BI_READONLY_PASSWORD}
+    ports:
+      - "${DWH_HOST_PORT:-5433}:5432"
+    volumes:
+      - pg_dwh_data:/var/lib/postgresql/data
+      - ./docker/postgres_dwh/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres_metabase:
+    image: postgres:16.3
+    environment:
+      POSTGRES_DB: ${METABASE_DB_NAME}
+      POSTGRES_USER: ${METABASE_DB_USER}
+      POSTGRES_PASSWORD: ${METABASE_DB_PASSWORD}
+    volumes:
+      - pg_metabase_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # -------------------------------------------------------------
+  # Airflow
+  # -------------------------------------------------------------
+  airflow_init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/logs/dbt
+        exec /entrypoint airflow version
+    environment:
+      <<: *airflow-common-env
+      _AIRFLOW_DB_MIGRATE: "true"
+      _AIRFLOW_WWW_USER_CREATE: "true"
+      _AIRFLOW_WWW_USER_USERNAME: ${AIRFLOW_ADMIN_USER}
+      _AIRFLOW_WWW_USER_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    restart: "no"
+
+  airflow_webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "${AIRFLOW_WEBSERVER_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow_init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  airflow_scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", 'airflow jobs check --job-type SchedulerJob --hostname "$${HOSTNAME}"']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow_init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # -------------------------------------------------------------
+  # Metabase (BI) - base de datos de aplicación en PostgreSQL
+  # -------------------------------------------------------------
+  metabase:
+    image: metabase/metabase:v0.49.0
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: ${METABASE_DB_NAME}
+      MB_DB_PORT: "5432"
+      MB_DB_USER: ${METABASE_DB_USER}
+      MB_DB_PASS: ${METABASE_DB_PASSWORD}
+      MB_DB_HOST: postgres_metabase
+    ports:
+      - "${METABASE_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail -s http://localhost:3000/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    depends_on:
+      postgres_metabase:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  pg_airflow_data:
+  pg_dwh_data:
+  pg_metabase_data:
