@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_city
-    description: "Dimensión de ciudades."
+    description: "City dimension."
     columns:
       - name: city_key
         data_tests: [unique, not_null]
@@ -10,7 +10,7 @@ models:
         data_tests: [unique, not_null]
 
   - name: fct_weather_hourly
-    description: "Hechos: una fila por ciudad y hora."
+    description: "Hourly weather facts, one row per city and hour."
     columns:
       - name: weather_hourly_id
         data_tests: [unique, not_null]
@@ -26,7 +26,7 @@ models:
               values: ["open-meteo", "mock"]
 
   - name: agg_weather_daily
-    description: "Agregado diario por ciudad: temperatura, humedad, lluvia y viento."
+    description: "Daily temperature, humidity, precipitation and wind statistics by city."
     data_tests:
       - dbt_utils.unique_combination_of_columns:
           combination_of_columns: [city_key, observed_date]

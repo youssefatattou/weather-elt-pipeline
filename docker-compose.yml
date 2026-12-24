@@ -1,7 +1,7 @@
 name: weather-elt
 
 # ---------------------------------------------------------------
-# Bloque común de Airflow (se reutiliza con anclas YAML)
+# Shared Airflow settings reused through YAML anchors
 # ---------------------------------------------------------------
 x-airflow-common: &airflow-common
   build:
@@ -22,13 +22,13 @@ x-airflow-common: &airflow-common
     DBT_PROFILES_DIR: /opt/airflow/dbt
     DBT_LOG_PATH: /opt/airflow/logs/dbt
     DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
-    # --- Conexión al DWH (usada por scripts Python y por dbt) ---
+    # --- Warehouse connection used by Python scripts and dbt ---
     DWH_HOST: postgres_dwh
     DWH_PORT: "5432"
     DWH_DB: ${DWH_DB}
     DWH_USER: ${DWH_USER}
     DWH_PASSWORD: ${DWH_PASSWORD}
-    # --- Parámetros del pipeline ---
+    # --- Pipeline settings ---
     USE_MOCK_ON_FAILURE: ${USE_MOCK_ON_FAILURE:-false}
     WEATHER_PAST_DAYS: ${WEATHER_PAST_DAYS:-2}
     VALIDATION_MAX_AGE_HOURS: ${VALIDATION_MAX_AGE_HOURS:-30}
@@ -46,7 +46,7 @@ x-airflow-common: &airflow-common
 
 services:
   # -------------------------------------------------------------
-  # Bases de datos
+  # Databases
   # -------------------------------------------------------------
   postgres_airflow:
     image: postgres:16.3
@@ -150,7 +150,7 @@ services:
     restart: unless-stopped
 
   # -------------------------------------------------------------
-  # Metabase (BI) - base de datos de aplicación en PostgreSQL
+  # Metabase (BI) with its own PostgreSQL application database
   # -------------------------------------------------------------
   metabase:
     image: metabase/metabase:v0.49.0

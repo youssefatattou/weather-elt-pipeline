@@ -18,10 +18,10 @@ def test_ok():
 
 
 def test_empty_table_fails():
-    with pytest.raises(vr.DataValidationError, match="VAC"):
+    with pytest.raises(vr.DataValidationError, match="is empty"):
         vr.validate_raw_table(_conn((0, 0, 0, None)))
 
 
 def test_no_recent_rows_fails():
-    with pytest.raises(vr.DataValidationError, match="No hay filas nuevas"):
+    with pytest.raises(vr.DataValidationError, match="Too few recent rows"):
         vr.validate_raw_table(_conn((100, 0, 0, "2024-04-01")))

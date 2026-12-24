@@ -5,7 +5,7 @@ sources:
     schema: raw
     tables:
       - name: raw_weather_hourly
-        description: "Observaciones horarias crudas de Open-Meteo cargadas por Python."
+        description: "Raw hourly observations from Open-Meteo loaded by Python."
         loaded_at_field: ingested_at
         freshness:
           warn_after: {count: 36, period: hour}

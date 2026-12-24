@@ -1,14 +1,14 @@
 .PHONY: env up down logs test reset
 
-env:    ## Genera .env con secretos aleatorios
+env:    ## Generate .env with random secrets
 	./scripts/init_env.sh
-up:     ## Levanta toda la plataforma
+up:     ## Start all services
 	docker compose up -d --build
-down:   ## Detiene los contenedores (conserva datos)
+down:   ## Stop containers and keep data
 	docker compose down
-logs:   ## Sigue los logs del scheduler
+logs:   ## Follow scheduler logs
 	docker compose logs -f airflow_scheduler
-test:   ## Tests unitarios (local)
+test:   ## Run unit tests locally
 	pytest -q
-reset:  ## ¡Borra TODOS los volúmenes y datos!
+reset:  ## WARNING: Delete ALL volumes and data!
 	docker compose down -v

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Se ejecuta SOLO la primera vez que se crea el volumen de postgres_dwh.
-# Crea los esquemas de las capas y un rol de solo lectura para Metabase.
+# Run only when the postgres_dwh volume is first initialized.
+# Create the warehouse schemas and a read-only role for Metabase.
 set -euo pipefail
 
 psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-EOSQL

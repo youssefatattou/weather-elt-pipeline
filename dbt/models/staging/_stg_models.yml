@@ -2,9 +2,9 @@ version: 2
 
 models:
   - name: stg_weather_hourly
-    description: "Observaciones horarias limpias, tipadas y deduplicadas (1 fila por ciudad y hora)."
+    description: "Cleaned, typed and deduplicated hourly observations, one row per city and hour."
     data_tests:
-      # Test de frescura: debe existir al menos una observación de los últimos 2 días
+      # Freshness check: at least one observation must be from the last two days.
       - dbt_utils.recency:
           datepart: day
           field: observed_at
@@ -13,12 +13,12 @@ models:
           combination_of_columns: [city_name, observed_at]
     columns:
       - name: weather_hourly_id
-        description: "Clave sustituta (city + observed_at)."
+        description: "Surrogate key based on city and observed_at."
         data_tests: [unique, not_null]
       - name: city_name
         data_tests:
           - not_null
-          # Mantener sincronizado con CITIES en scripts/extract_load.py
+          # Keep this list in sync with CITIES in scripts/extract_load.py.
           - accepted_values:
               values: ["Madrid", "Barcelona", "London", "New York", "Tokyo"]
       - name: observed_at

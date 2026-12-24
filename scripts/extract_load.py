@@ -1,9 +1,9 @@
-"""Extracción desde Open-Meteo y carga idempotente en la capa raw de PostgreSQL.
+"""Extract data from Open-Meteo and load it idempotently into the PostgreSQL raw layer.
 
-- Reintentos con backoff exponencial + jitter ante errores transitorios.
-- Logging estándar (visible en la UI de Airflow).
-- Idempotente: PRIMARY KEY (city, observed_at) + ON CONFLICT DO NOTHING.
-- Fallback opcional a datos sintéticos (USE_MOCK_ON_FAILURE=true) solo para desarrollo.
+- Retry transient errors using exponential backoff and jitter.
+- Send standard logs to the Airflow UI.
+- Prevent duplicate inserts with PRIMARY KEY (city, observed_at) and ON CONFLICT DO NOTHING.
+- Optionally use synthetic data in development (USE_MOCK_ON_FAILURE=true).
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ API_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_VARS = ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_speed_10m"]
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
-# Si modificas esta lista, actualiza el test accepted_values de city_name en dbt.
+# If you change this list, update the dbt accepted_values test for city_name.
 CITIES: list[dict[str, Any]] = [
     {"name": "Madrid", "latitude": 40.4168, "longitude": -3.7038},
     {"name": "Barcelona", "latitude": 41.3874, "longitude": 2.1686},
@@ -64,14 +64,14 @@ RETURNING 1
 
 
 class ExtractionError(Exception):
-    """Fallo al extraer o interpretar datos de la API."""
+    """Could not retrieve or parse API data."""
 
 
 class RetryableError(Exception):
-    """Error transitorio que justifica un reintento."""
+    """Temporary error that warrants a retry."""
 
 
-# ------------------------------------------------------------------ extracción
+# --- Extraction ---
 def fetch_city_weather(
     city: dict[str, Any],
     past_days: int,
@@ -80,7 +80,7 @@ def fetch_city_weather(
     base_delay: float = 2.0,
     timeout: int = 30,
 ) -> dict[str, Any]:
-    """Descarga el JSON de una ciudad con reintentos y backoff exponencial."""
+    """Fetch JSON for one city with retries and exponential backoff."""
     session = session or requests.Session()
     params = {
         "latitude": city["latitude"],
@@ -100,30 +100,30 @@ def fetch_city_weather(
         except (requests.Timeout, requests.ConnectionError, RetryableError) as exc:
             if attempt == max_retries:
                 raise ExtractionError(
-                    f"{city['name']}: agotados {max_retries} intentos ({exc})"
+                    f"{city['name']}: all {max_retries} attempts failed ({exc})"
                 ) from exc
             delay = base_delay * 2 ** (attempt - 1) + random.uniform(0, 1)
             logger.warning(
-                "%s: intento %d/%d falló (%s). Reintentando en %.1fs",
+                "%s: attempt %d/%d failed (%s). Retrying in %.1fs",
                 city["name"], attempt, max_retries, exc, delay,
             )
             time.sleep(delay)
-        except requests.RequestException as exc:  # 4xx u otros: no se reintenta
-            raise ExtractionError(f"{city['name']}: error no recuperable ({exc})") from exc
-    raise ExtractionError(f"{city['name']}: sin respuesta")  # pragma: no cover
+        except requests.RequestException as exc:  # 4xx and other non-retryable errors
+            raise ExtractionError(f"{city['name']}: non-retryable error ({exc})") from exc
+    raise ExtractionError(f"{city['name']}: no response")  # pragma: no cover
 
 
 def parse_response(
     city: dict[str, Any], payload: dict[str, Any], now: datetime | None = None
 ) -> list[tuple]:
-    """Convierte el JSON columnar de Open-Meteo en filas; descarta horas futuras y nulos."""
+    """Convert column-oriented Open-Meteo JSON to rows, skipping future hours and nulls."""
     now = now or datetime.now(timezone.utc)
     try:
         hourly = payload["hourly"]
         times = hourly["time"]
         series = {v: hourly[v] for v in HOURLY_VARS}
     except (KeyError, TypeError) as exc:
-        raise ExtractionError(f"{city['name']}: respuesta inesperada, falta {exc}") from exc
+        raise ExtractionError(f"{city['name']}: unexpected API response ({exc})") from exc
 
     rows: list[tuple] = []
     for i, t in enumerate(times):
@@ -141,7 +141,7 @@ def parse_response(
 def generate_mock_rows(
     city: dict[str, Any], past_days: int, now: datetime | None = None
 ) -> list[tuple]:
-    """Datos sintéticos deterministas por (ciudad, hora): solo para desarrollo."""
+    """Generate deterministic synthetic data per city and hour for development only."""
     now = (now or datetime.now(timezone.utc)).replace(minute=0, second=0, microsecond=0)
     rows = []
     for h in range(past_days * 24):
@@ -156,14 +156,14 @@ def generate_mock_rows(
     return rows
 
 
-# ------------------------------------------------------------------------ carga
+# --- Loading ---
 def ensure_table(conn) -> None:
     with conn.cursor() as cur:
         cur.execute(DDL)
 
 
 def load_rows(conn, rows: list[tuple]) -> int:
-    """Inserta filas ignorando duplicados. Devuelve el número de filas realmente nuevas."""
+    """Insert rows, ignoring duplicates. Return the number of new rows."""
     if not rows:
         return 0
     with conn.cursor() as cur:
@@ -171,7 +171,7 @@ def load_rows(conn, rows: list[tuple]) -> int:
     return len(inserted)
 
 
-# ------------------------------------------------------------------ orquestación
+# --- Orchestration ---
 def run_extract_load(
     past_days: int | None = None, use_mock_on_failure: bool | None = None
 ) -> dict[str, Any]:
@@ -186,13 +186,13 @@ def run_extract_load(
             try:
                 payload = fetch_city_weather(city, past_days, session=session)
                 rows = parse_response(city, payload)
-                logger.info("%s: %d filas extraídas de Open-Meteo", city["name"], len(rows))
+                logger.info("%s: %d rows fetched from Open-Meteo", city["name"], len(rows))
             except ExtractionError as exc:
-                logger.error("FALLO de extracción: %s", exc)
+                logger.error("Extraction failed: %s", exc)
                 failures[city["name"]] = str(exc)
                 if not use_mock_on_failure:
                     continue
-                logger.warning("%s: usando datos MOCK (USE_MOCK_ON_FAILURE=true)", city["name"])
+                logger.warning("%s: using mock data (USE_MOCK_ON_FAILURE=true)", city["name"])
                 rows = generate_mock_rows(city, past_days)
             all_rows.extend(rows)
 
@@ -203,19 +203,19 @@ def run_extract_load(
         conn.commit()
     except Exception:
         conn.rollback()
-        logger.exception("Error cargando datos en raw.raw_weather_hourly")
+        logger.exception("Failed to load data into raw.raw_weather_hourly")
         raise
     finally:
         conn.close()
 
     logger.info(
-        "Carga completada: %d filas procesadas, %d nuevas, %d ya existían",
+        "Load complete: %d rows processed, %d inserted, %d already present",
         len(all_rows), inserted, len(all_rows) - inserted,
     )
 
     if failures and not use_mock_on_failure:
-        # Se cargó lo que sí funcionó, pero la tarea falla para que Airflow reintente y alerte.
-        raise ExtractionError(f"Fallaron {len(failures)} ciudad(es): {failures}")
+        # Successful cities were loaded. Fail the task so Airflow can retry and issue an alert.
+        raise ExtractionError(f"Extraction failed for {len(failures)} cities: {failures}")
 
     return {
         "rows_processed": len(all_rows),

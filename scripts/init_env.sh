@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Genera un .env con claves y contraseñas aleatorias a partir de .env.example.
-# Uso: ./scripts/init_env.sh
+# Generate .env from .env.example with random keys and passwords.
+# Usage: bash scripts/init_env.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-if [ -f .env ]; then echo "⚠️  .env ya existe; no se sobrescribe."; exit 1; fi
+if [ -f .env ]; then echo "⚠️  .env already exists. Leaving it unchanged."; exit 1; fi
 cp .env.example .env
 
 rand_hex() { python3 -c "import secrets;print(secrets.token_hex($1))"; }
@@ -18,4 +18,4 @@ done
 if [ "$(uname -s)" = "Linux" ]; then set_var AIRFLOW_UID "$(id -u)"; fi
 rm -f .env.bak
 
-echo "✅ .env generado. Usuario Airflow: admin / contraseña: ver AIRFLOW_ADMIN_PASSWORD en .env"
+echo "✅ Created .env. See AIRFLOW_ADMIN_USER and AIRFLOW_ADMIN_PASSWORD in .env."

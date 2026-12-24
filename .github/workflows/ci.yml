@@ -10,5 +10,5 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
-      - name: Validar docker-compose
+      - name: Validate the Docker Compose configuration
         run: cp .env.example .env && docker compose config -q

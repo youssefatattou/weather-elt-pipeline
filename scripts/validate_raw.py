@@ -1,4 +1,4 @@
-"""Validación post-carga: la capa raw debe contener datos recientes antes de ejecutar dbt."""
+"""Post-load validation: the raw layer must contain recent data before dbt runs."""
 from __future__ import annotations
 
 import logging
@@ -21,7 +21,7 @@ FROM raw.raw_weather_hourly
 
 
 class DataValidationError(Exception):
-    """La capa raw no cumple los requisitos mínimos para continuar."""
+    """The raw layer does not meet the minimum requirements to proceed."""
 
 
 def validate_raw_table(conn, max_age_hours: int = 30, min_rows: int = 1) -> dict:
@@ -32,21 +32,21 @@ def validate_raw_table(conn, max_age_hours: int = 30, min_rows: int = 1) -> dict
     except psycopg2.errors.UndefinedTable as exc:
         conn.rollback()
         raise DataValidationError(
-            "La tabla raw.raw_weather_hourly no existe: la extracción no llegó a cargar nada."
+            "Table raw.raw_weather_hourly does not exist. Check the extract_load task."
         ) from exc
 
     if total == 0:
-        raise DataValidationError("raw.raw_weather_hourly está VACÍA (count = 0).")
+        raise DataValidationError("raw.raw_weather_hourly is empty (count = 0).")
     if recent < min_rows:
         raise DataValidationError(
-            f"No hay filas nuevas: 0 filas ingestadas en las últimas {max_age_hours}h "
-            f"(última ingesta: {last}). Revisa los logs de extract_load / estado de la API."
+            f"Too few recent rows: {recent} ingested in the last {max_age_hours} hours "
+            f"(last ingestion: {last}). Check the extract_load logs and API status."
         )
     if mock:
-        logger.warning("Atención: la tabla contiene %d filas con source='mock'.", mock)
+        logger.warning("The table contains %d rows with source='mock'.", mock)
 
     result = {"total_rows": total, "recent_rows": recent, "mock_rows": mock}
-    logger.info("Validación OK: %s (última ingesta: %s)", result, last)
+    logger.info("Validation passed: %s (last ingestion: %s)", result, last)
     return result
 
 
@@ -65,5 +65,5 @@ if __name__ == "__main__":
     try:
         print(run_validation())
     except DataValidationError as err:
-        logger.error("VALIDACIÓN FALLIDA: %s", err)
+        logger.error("Validation failed: %s", err)
         sys.exit(1)

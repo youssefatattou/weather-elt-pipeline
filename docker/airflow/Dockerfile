@@ -1,5 +1,5 @@
-# Imagen oficial fijada (Python 3.11). dbt se instala en un virtualenv aislado
-# para evitar conflictos de dependencias con Airflow.
+# Pinned official image (Python 3.11). Install dbt in a separate virtual environment
+# to avoid dependency conflicts with Airflow.
 FROM apache/airflow:2.9.3-python3.11
 
 USER airflow

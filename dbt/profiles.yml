@@ -1,4 +1,4 @@
-# Sin secretos: todo viene de variables de entorno inyectadas por docker-compose.
+# Docker Compose supplies all credentials through environment variables.
 weather_elt:
   target: dev
   outputs:

@@ -7,195 +7,162 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
-Pipeline **ELT de extremo a extremo**, reproducible con un solo comando (`docker compose up -d`): extrae datos meteorológicos horarios de la API pública [Open-Meteo](https://open-meteo.com/) (sin API key), los carga en PostgreSQL, los transforma con **dbt** y los visualiza en **Metabase**, todo orquestado por **Apache Airflow**.
+This project collects hourly weather observations for Madrid, Barcelona, London, New York and Tokyo. Airflow runs the pipeline daily. Python loads the observations into PostgreSQL, dbt builds and tests analytical tables, and Metabase lets you explore the results.
 
-## ✨ Qué lo hace interesante
-
-- **Idempotente**: `PRIMARY KEY (city, observed_at)` + `ON CONFLICT DO NOTHING`; puedes relanzar el DAG sin duplicar datos.
-- **Extracción robusta**: reintentos con *backoff* exponencial + *jitter*, logs legibles en Airflow y fallo explícito (nada falla en silencio). Fallback opcional a datos *mock* para desarrollo.
-- **Calidad de datos en dos niveles**: validación post-carga (`validate_raw`) y tests de dbt (`unique`, `not_null`, `accepted_values`, `relationships`, rangos y frescura con `dbt_utils.recency`).
-- **Seguridad**: cero credenciales hardcodeadas (`.env`), y Metabase accede al DWH con un **rol de solo lectura**.
-- **Reproducible**: todas las imágenes con versión fija; dbt en un *virtualenv* aislado dentro de la imagen de Airflow.
-
-## 🏗️ Arquitectura
+## Architecture
 
 ```mermaid
-flowchart LR
-    A[Open-Meteo API] -->|requests + reintentos| B[Python extract_load]
-    B -->|INSERT ... ON CONFLICT DO NOTHING| C[(PostgreSQL DWH<br/>schema raw)]
-    C --> V{validate_raw}
-    V -->|OK| D[dbt run<br/>staging → marts]
-    D --> E[(PostgreSQL DWH<br/>staging / marts)]
-    E --> F[dbt test]
+flowchart TD
+    A[Open-Meteo] --> B[Python extraction]
+    B --> C[(PostgreSQL raw)]
+    C --> D{Raw data checks}
+    D -->|Pass| E[dbt staging and marts]
+    E --> F[dbt tests]
     E --> G[Metabase]
-    subgraph Airflow DAG @daily
-      B
-      V
-      D
-      F
-    end
 ```
 
-```
-Fuente → Python → Postgres (raw) → dbt (staging → marts) → Metabase
-                 └──────────── orquestado por Airflow ────────────┘
-```
+The pipeline follows **ELT**. It loads hourly data before calculating daily metrics. You can change the analytical models without fetching the same observations again.
 
-## 📋 Prerrequisitos
+## Getting started
 
-- [Docker](https://docs.docker.com/get-docker/) y Docker Compose v2 (`docker compose version`).
-- ~4 GB de RAM libres para los contenedores.
-- **API Key**: no hace falta. Open-Meteo es gratuita para uso no comercial y no requiere registro.
-- (Windows) usar WSL2.
-
-## 🚀 Instalación y ejecución
+Install Docker with Compose, Git and Python 3. On Windows, use WSL2 with Docker Desktop integration. Allow about 4 GB of available RAM for the containers. Open-Meteo does not require an API key for non-commercial use.
 
 ```bash
-# 1. Clonar
-git clone https://github.com/<tu-usuario>/weather-elt-pipeline.git
+git clone https://github.com/EstherMaria2002/weather-elt-pipeline.git
 cd weather-elt-pipeline
-
-# 2. Configurar variables (edita contraseñas y, en Linux, AIRFLOW_UID=$(id -u))
-cp .env.example .env
-#    Alternativa: genera .env con secretos aleatorios
-#    ./scripts/init_env.sh
-
-# 3. Levantar todo (la primera vez construye la imagen de Airflow + dbt: ~3-5 min)
-docker compose up -d
-
-# Seguir el arranque
-docker compose ps
+bash scripts/init_env.sh
 ```
 
-> 🔑 **Claves de Airflow**: `.env.example` incluye una `AIRFLOW_FERNET_KEY` de ejemplo. Genera la tuya con
-> `python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"` (o usa `./scripts/init_env.sh`).
+Skip the setup script if you already have a working `.env`. The script generates database passwords and Airflow keys. Set a unique `AIRFLOW_ADMIN_PASSWORD` before the first start. Never commit or share your environment file.
 
-### Acceso a los servicios
-
-| Servicio | URL | Credenciales por defecto |
-|---|---|---|
-| **Airflow** | http://localhost:8080 | `admin` / `admin_change_me` (variables `AIRFLOW_ADMIN_*`) |
-| **Metabase** | http://localhost:3000 | Se crea en el asistente inicial (ver abajo) |
-| **PostgreSQL DWH** | `localhost:5433` | `DWH_USER` / `DWH_PASSWORD` del `.env` |
-
-El DAG `weather_elt_pipeline` se crea **activado** y, con `catchup=False`, lanza una ejecución al arrancar. Puedes lanzarlo manualmente desde la UI (▶ *Trigger DAG*) y ver cada tarea en verde: `extract_load → validate_raw → dbt_run → dbt_test`.
-
-### Configurar Metabase y crear un dashboard
-
-1. Abre http://localhost:3000 (el primer arranque tarda 1-2 min). Completa el asistente: idioma, cuenta de administrador y, cuando pregunte por tus datos, pulsa **“Añadiré mis datos más tarde”**.
-2. **Configuración (⚙️) → Admin → Databases → Add database → PostgreSQL**:
-   - **Host:** `postgres_dwh` ← *nombre del servicio, no `localhost`*
-   - **Port:** `5432` (puerto interno del contenedor)
-   - **Database name:** valor de `DWH_DB` (`weather_dwh`)
-   - **Username / Password:** `BI_READONLY_USER` / `BI_READONLY_PASSWORD` del `.env`
-   - Guarda y pulsa **Sync database schema now**.
-3. **Nuevo → Pregunta → Datos sin procesar →** *Weather DWH* → esquema `marts` → tabla **Agg Weather Daily**.
-4. **Resumir:** *Promedio de* `Temp Avg C`, agrupado por `Observed Date` y `City Name`. Visualización: **Línea**. Guarda.
-5. **Nuevo → Panel (Dashboard)**, añade la pregunta y guarda. Más ideas en [`metabase/example_questions.sql`](metabase/example_questions.sql).
-
-## 🗂️ Estructura del proyecto
-
-```
-weather-elt-pipeline/
-├── docker-compose.yml          # 3 Postgres + Airflow (init/web/scheduler) + Metabase
-├── .env.example                # Variables documentadas (copiar a .env)
-├── dags/
-│   └── weather_elt_dag.py      # DAG @daily: extract_load → validate_raw → dbt_run → dbt_test
-├── scripts/
-│   ├── extract_load.py         # Extracción (Open-Meteo) + carga idempotente en raw
-│   ├── validate_raw.py         # Validación post-carga (count > 0 y filas recientes)
-│   ├── dwh.py                  # Conexión a Postgres vía variables de entorno
-│   └── init_env.sh             # Genera .env con secretos aleatorios
-├── dbt/
-│   ├── dbt_project.yml  profiles.yml  packages.yml
-│   ├── macros/generate_schema_name.sql
-│   └── models/
-│       ├── staging/            # _sources.yml, stg_weather_hourly (+ tests)
-│       └── marts/              # dim_city, fct_weather_hourly, agg_weather_daily (+ tests)
-├── docker/
-│   ├── airflow/                # Dockerfile (Airflow 2.9.3 + dbt en venv) y requirements-dbt.txt
-│   └── postgres_dwh/init/      # Crea esquemas raw/staging/marts y rol de solo lectura
-├── metabase/example_questions.sql
-├── tests/                      # pytest: extracción, validación e integridad del DAG
-├── .github/workflows/ci.yml    # CI: tests + `docker compose config`
-├── Makefile  LICENSE  README.md  .gitignore
-```
-
-## 🔧 Detalles técnicos
-
-### Capas de datos
-
-| Capa | Esquema | Contenido |
-|---|---|---|
-| **raw** | `raw` | `raw_weather_hourly`: columnas planas tal como llegan de la API + `source` e `ingested_at`. PK `(city, observed_at)`. Creada por Python (`CREATE TABLE IF NOT EXISTS`). |
-| **staging** | `staging` (vista) | `stg_weather_hourly`: renombrado, *casteo* de tipos, clave sustituta y **deduplicación** con `ROW_NUMBER()`. |
-| **marts** | `marts` (tabla) | `dim_city` (dimensión), `fct_weather_hourly` (hechos) y `agg_weather_daily` (media/mín/máx diaria por ciudad). |
-
-### Lógica del DAG
-
-1. **`extract_load`**: pide `WEATHER_PAST_DAYS` (por defecto 2) días de datos horarios para 5 ciudades, descarta horas futuras y nulos, e inserta con `ON CONFLICT DO NOTHING`. Si una ciudad falla tras los reintentos, se cargan las demás y la tarea **falla** para que Airflow reintente (2 reintentos, 5 min de espera). Con `USE_MOCK_ON_FAILURE=true` se usan datos sintéticos (`source='mock'`) en su lugar.
-2. **`validate_raw`**: falla con un mensaje claro si la tabla no existe, está vacía o no tiene filas ingestadas en las últimas `VALIDATION_MAX_AGE_HOURS` (30 h por defecto). Se usa una ventana en lugar de “filas de *esta* ejecución” para que relanzar el DAG manualmente el mismo día (cuando todo es duplicado y se ignora) no produzca falsos errores.
-3. **`dbt_run`**: `dbt deps && dbt run`.
-4. **`dbt_test`**: `dbt test`.
-
-`schedule="@daily"`, `catchup=False`, `max_active_runs=1`.
-
-### Tests
-
-- **dbt**: `unique`, `not_null`, `accepted_values` (ciudad y fuente), `relationships` (hechos → dimensión), `dbt_utils.accepted_range` (temperatura y humedad), `dbt_utils.unique_combination_of_columns` y frescura con `dbt_utils.recency` (+ `source freshness` declarado).
-- **Python** (`pytest`): reintentos/backoff, parseo, errores 4xx, validación y estructura del DAG.
+For manual setup, copy `.env.example` to `.env`, replace the example secrets and set `AIRFLOW_UID` to the output of `id -u` on Linux. To generate a Fernet key, run:
 
 ```bash
-pip install -r requirements-dev.txt && pytest -q
-# o dentro del contenedor, donde también se ejecuta el test de integridad del DAG:
+python3 -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+```
+
+### Start the services
+
+```bash
+docker compose up -d --build
+docker compose ps -a
+```
+
+The first build downloads images and installs dbt in a separate Python environment. The initialization container should exit with code 0. The remaining services stay up.
+
+| Service | Default address | Access |
+|---|---|---|
+| Airflow | http://localhost:8080 | `AIRFLOW_ADMIN_USER` and `AIRFLOW_ADMIN_PASSWORD` |
+| Metabase | http://localhost:3000 | Create an administrator account in the setup wizard |
+| PostgreSQL warehouse | localhost:5433 | `DWH_DB`, `DWH_USER` and `DWH_PASSWORD` |
+
+Airflow metadata, the weather warehouse and Metabase settings use separate PostgreSQL instances.
+
+## Follow a run
+
+Open **weather_elt_pipeline** in Airflow. Check the latest run before triggering another one. The DAG skips historical catch-up runs. Select a task to inspect its logs.
+
+1. **extract_load** requests hourly data for each city, filters out future hours and missing readings, then inserts rows into `raw.raw_weather_hourly`. The primary key combines city and observation time. Repeating the same load skips duplicates. The client retries temporary errors with exponential backoff and jitter. If a city still fails, successful cities are retained and Airflow can retry the task twice at five-minute intervals.
+2. **validate_raw** checks that the table exists, contains rows and has recent ingestions. This allows a manual rerun to pass even if all incoming observations already exist.
+3. **dbt_run** installs dependencies with `dbt deps` and builds the models with `dbt run`.
+4. **dbt_test** runs data quality checks including uniqueness, required values, accepted cities and sources, relationships, ranges and freshness.
+
+### Inspect the warehouse
+
+```bash
+docker compose exec postgres_dwh sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+In psql, run:
+
+```sql
+SELECT city, source, COUNT(*) AS observations, MAX(observed_at) AS latest
+FROM raw.raw_weather_hourly
+GROUP BY city, source;
+
+SELECT observed_date, city_name, temp_avg_c, precipitation_total_mm, observations_count
+FROM marts.agg_weather_daily
+ORDER BY observed_date DESC, city_name
+LIMIT 10;
+```
+
+The current day may be incomplete. Check the observation count before comparing daily totals. Type `\q` to leave psql.
+
+## Connect Metabase
+
+1. Open Metabase and create an administrator account. You can skip adding data during initial setup.
+2. Under **Admin → Databases → Add database**, choose PostgreSQL. Name the connection **Weather DWH**.
+3. Use host `postgres_dwh`, port `5432`, database `weather_dwh` (or your `DWH_DB`), and the read-only credentials `BI_READONLY_USER` and `BI_READONLY_PASSWORD`. The host address and port differ from those used outside Docker.
+4. Create a question from **Weather DWH → marts → Agg Weather Daily**. Plot average temperature by observed date and city as a line chart.
+5. Save the question and add it to a new dashboard. See [example queries](metabase/example_questions.sql) for hourly trends and cumulative precipitation.
+
+## Project guide
+
+| Path | Purpose |
+|---|---|
+| [dags/weather_elt_dag.py](dags/weather_elt_dag.py) | Schedule and task dependencies |
+| [scripts/extract_load.py](scripts/extract_load.py) | API requests, parsing and inserts |
+| [scripts/validate_raw.py](scripts/validate_raw.py) | Post-load validation |
+| [scripts/dwh.py](scripts/dwh.py) | Database connections |
+| [scripts/init_env.sh](scripts/init_env.sh) | Environment setup |
+| [dbt/models/staging](dbt/models/staging) | Clean hourly observations and keep one row per city and hour |
+| [dbt/models/marts](dbt/models/marts) | City dimension, hourly fact table and daily aggregates |
+| [dbt/macros](dbt/macros) | Custom schema names |
+| [docker](docker) | Airflow image and warehouse initialization scripts |
+| [docker-compose.yml](docker-compose.yml) | Containers, volumes, ports and dependencies |
+| [tests](tests) | Python tests and DAG integrity checks |
+| [Makefile](Makefile) | Common development commands |
+| [.github/workflows/ci.yml](.github/workflows/ci.yml) | Automated checks |
+
+## Configuration
+
+| Variable | Purpose |
+|---|---|
+| WEATHER_PAST_DAYS | Days of past observations requested per run, default 2 |
+| VALIDATION_MAX_AGE_HOURS | Maximum age of the most recent ingestion, default 30 hours |
+| USE_MOCK_ON_FAILURE | If true, generate synthetic readings when a request fails. Development only. Check the source column for mock rows. |
+| AIRFLOW_WEBSERVER_PORT, METABASE_PORT, DWH_HOST_PORT | Ports exposed on the host |
+| DWH_* | Warehouse connection settings |
+| BI_READONLY_* | Read-only warehouse credentials for Metabase |
+
+## Testing
+
+Run the Python tests in a virtual environment:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+The DAG integrity test requires Airflow. To include it, run this inside the scheduler container:
+
+```bash
 docker compose exec airflow_scheduler bash -c "pip install --user -q pytest && python -m pytest -q /opt/airflow/tests"
 ```
 
-> Los tests del DAG necesitan Airflow; en local se omiten automáticamente si no está instalado.
+## Troubleshooting
 
-### Variables principales (`.env`)
-
-| Variable | Descripción |
-|---|---|
-| `AIRFLOW_UID` | UID del usuario del contenedor (en Linux: `id -u`) |
-| `AIRFLOW_ADMIN_USER/PASSWORD` | Usuario admin de la UI de Airflow |
-| `DWH_*` | Base, usuario, contraseña y puerto expuesto del DWH |
-| `BI_READONLY_*` | Rol de solo lectura para Metabase |
-| `USE_MOCK_ON_FAILURE` | `true` para usar datos *mock* si la API falla (solo desarrollo) |
-| `WEATHER_PAST_DAYS` | Días hacia atrás pedidos a la API en cada ejecución |
-
-## 🛠️ Troubleshooting
-
-1. **Puerto 8080 (o 3000/5433) ocupado** — `Bind for 0.0.0.0:8080 failed: port is already allocated`.
-   Cambia `AIRFLOW_WEBSERVER_PORT=8081` en `.env` (el mapeo del compose es `"${AIRFLOW_WEBSERVER_PORT:-8080}:8080"`) y ejecuta `docker compose up -d`. Igual con `METABASE_PORT` y `DWH_HOST_PORT`.
-
-2. **`PermissionError` en `logs/`, `dags/` o `dbt/`** — los contenedores escriben en carpetas montadas.
-   En Linux establece `AIRFLOW_UID=$(id -u)` en `.env` y recrea: `docker compose down && docker compose up -d`. Si Docker creó `logs/` como root: `sudo chown -R $(id -u):0 logs dbt`.
-
-3. **dbt no encuentra `profiles.yml`** (`Could not find profile named 'weather_elt'` / `profiles.yml not found`).
-   Comprueba que el volumen `./dbt:/opt/airflow/dbt` está montado y que existe `DBT_PROFILES_DIR=/opt/airflow/dbt`. Verifícalo con:
-   `docker compose exec airflow_scheduler bash -c 'ls $DBT_PROFILES_DIR && /home/airflow/dbt_venv/bin/dbt debug --project-dir $DBT_PROFILES_DIR'`.
-
-4. **Metabase no conecta a Postgres** (`Connection refused` / `UnknownHost`).
-   Usa como *host* el nombre del servicio **`postgres_dwh`** y el puerto interno **`5432`**, no `localhost` ni `5433` (esos son para conectar desde tu máquina). Usa el usuario `BI_READONLY_USER`.
-
-5. **`role "metabase_ro" does not exist` / cambios en `BI_READONLY_*` no se aplican** — los scripts de `docker/postgres_dwh/init` solo corren al crear el volumen.
-   Resetea con `docker compose down -v` (⚠️ borra todos los datos) y vuelve a levantar.
-
-6. **`extract_load` falla por la API** — revisa el log de la tarea en Airflow (verás cada reintento). Para desarrollo sin internet/API, pon `USE_MOCK_ON_FAILURE=true` en `.env` y `docker compose up -d`.
-
-7. **`dbt deps` falla** — necesita salida a internet desde el contenedor para descargar `dbt_utils` (hub.getdbt.com).
-
-8. **Los contenedores tardan en estar `healthy`** — Metabase tarda 1-2 min en el primer arranque; revisa `docker compose logs -f metabase`.
-
-## 🧹 Operación
+- **Port already allocated** — Change the corresponding host port in `.env` and run `docker compose up -d`.
+- **Permission denied** — Check that `AIRFLOW_UID` matches `id -u` on Linux and the mounted logs, dags and dbt folders are writable.
+- **Missing dbt profile** — Check the mounted project and profile with the command below.
+- **Metabase connection refused** — Use the internal hostname and port listed above. Wait for the warehouse health check.
+- **Missing read-only role** — Initialization scripts run only when PostgreSQL creates its data volume. Editing credentials in the environment does not update existing roles.
+- **API failure** — Check Airflow task logs for retries. Enable the mock fallback only for development, then recreate the affected containers.
+- **dbt dependency failure** — Verify outbound access to hub.getdbt.com from the container.
+- **Slow startup** — Give Metabase a few minutes and inspect its logs.
 
 ```bash
-docker compose down          # parar (conserva datos)
-docker compose down -v       # parar y BORRAR volúmenes
+docker compose exec airflow_scheduler bash -c 'ls "$DBT_PROFILES_DIR" && /home/airflow/dbt_venv/bin/dbt debug --project-dir "$DBT_PROFILES_DIR"'
+docker compose logs --tail=80 metabase
 docker compose logs -f airflow_scheduler
 ```
 
-## 📄 Licencia
+## Stop the stack
 
-Distribuido bajo licencia **MIT**. Ver [`LICENSE`](LICENSE).
+Use `docker compose down` to stop the services and retain named volumes. Adding `-v` deletes those volumes, including the warehouse and application data.
+
+## License
+
+Distributed under the [MIT license](LICENSE).

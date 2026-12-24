@@ -6,7 +6,7 @@ with source as (
 
 deduplicated as (
 
-    -- Defensa adicional: una fila por (ciudad, hora), conservando la ingesta más reciente
+    -- Extra safeguard: keep only the latest ingestion for each city and hour.
     select
         *,
         row_number() over (

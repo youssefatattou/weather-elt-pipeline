@@ -1,5 +1,5 @@
--- Agregado diario por ciudad (listo para dashboards).
--- Nota: el día en curso es parcial; observations_count indica cuántas horas lo componen.
+-- Daily aggregates by city for dashboards.
+-- Today is incomplete. observations_count shows the number of hours included.
 select
     f.city_key,
     d.city_name,

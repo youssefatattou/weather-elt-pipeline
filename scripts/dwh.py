@@ -1,4 +1,4 @@
-"""Utilidades de conexión al data warehouse (PostgreSQL)."""
+"""Connection helpers for the PostgreSQL data warehouse."""
 from __future__ import annotations
 
 import os
@@ -7,7 +7,7 @@ import psycopg2
 
 
 def get_connection():
-    """Abre una conexión usando variables de entorno (sin credenciales hardcodeadas)."""
+    """Open a connection using environment variables, without hard-coded credentials."""
     return psycopg2.connect(
         host=os.environ["DWH_HOST"],
         port=os.environ.get("DWH_PORT", "5432"),

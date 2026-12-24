@@ -1,4 +1,4 @@
-"""DAG diario: extract_load -> validate_raw -> dbt_run -> dbt_test."""
+"""Daily DAG: extract_load -> validate_raw -> dbt_run -> dbt_test."""
 from __future__ import annotations
 
 import os
@@ -15,7 +15,7 @@ DBT_FLAGS = f"--project-dir {DBT_DIR} --profiles-dir {DBT_DIR}"
 
 
 def _extract_load() -> dict:
-    # Imports dentro de la función: el parseo del DAG no depende de psycopg2/requests.
+    # Import inside the function so DAG parsing does not require psycopg2 or requests.
     from extract_load import run_extract_load
     return run_extract_load()
 
@@ -33,7 +33,7 @@ default_args = {
 
 with DAG(
     dag_id="weather_elt_pipeline",
-    description="ELT diario: Open-Meteo -> PostgreSQL (raw) -> dbt (staging/marts)",
+    description="Daily ELT: Open-Meteo -> PostgreSQL (raw) -> dbt (staging/marts)",
     default_args=default_args,
     start_date=pendulum.datetime(2024, 1, 1, tz="UTC"),
     schedule="@daily",
